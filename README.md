@@ -106,8 +106,29 @@ CIRCL Vulnerability-Lookup has no practical bulk dump, so it is queried per CVE 
 (`[intel].circl = true` in the user config; a scanned repo cannot enable it). The `vigil-review` workflow
 treats exploitable dependencies as priority leads and confirms them only by **reachability** in the code.
 
-CI: `vigil scan . --fail-on high` exits non-zero on High/Critical; upload `vigil.sarif` to code scanning.
-See `ci/github-actions.yml`.
+### GitHub Action
+
+```yaml
+permissions:
+  contents: read
+  security-events: write          # SARIF upload
+steps:
+  - uses: actions/checkout@v7
+    with: { fetch-depth: 0, persist-credentials: false }   # full history for the secret scrub
+  - uses: apo100l/vigil@<commit-sha>
+    with:
+      fail-on: high               # critical | high | medium | low | never
+      fail-on-exploit: kev        # never | kev | weaponized | poc
+```
+
+The action installs vigil, restores/updates the exploit-intel and offline OSV databases (cached between
+runs), scans, uploads `vigil.sarif` to code scanning, writes the Markdown report to the job summary, and only
+then fails the job if a threshold is hit. Inputs: `path`, `fail-on`, `fail-on-exploit`, `tools`, `config`
+(trusted TOML), `semgrep-offline`, `upload-sarif`, `sarif-category`, `cache-databases`, `python-version`.
+Outputs: `findings`, `critical`, `high`, `exploitable`, `threshold-exceeded`, `bundle`, `sarif`, `report`.
+Full example: `ci/github-actions.yml`.
+
+Without the action: `vigil scan . --fail-on high` exits non-zero on High/Critical; upload `vigil.sarif` yourself.
 
 ### LLM review (Claude Code)
 

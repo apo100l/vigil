@@ -1,4 +1,4 @@
-# Example: run vigil's deterministic scan in GitHub Actions and upload SARIF to code scanning.
+# Example: scan a repository with the vigil GitHub Action and upload SARIF to code scanning.
 # Copy to .github/workflows/vigil.yml in your repo. The LLM review (vigil-review workflow) is a separate,
 # human-triggered step via Claude Code and is intentionally NOT run here.
 name: vigil security scan
@@ -9,52 +9,21 @@ on:
 
 permissions:
   contents: read
-  security-events: write   # for uploading SARIF
 
 jobs:
   vigil:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest       # needs Docker; GitHub-hosted Ubuntu runners have it
+    permissions:
+      contents: read
+      security-events: write     # SARIF upload to code scanning
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0   # full history — vigil scrubs secrets across all commits
+          fetch-depth: 0               # full history — vigil scrubs secrets across all commits
+          persist-credentials: false
 
-      - name: Install git-filter-repo
-        run: pipx install git-filter-repo || pip install --user git-filter-repo
-
-      - name: Install vigil
-        run: pip install --user git+https://github.com/apo100l/vigil.git
-
-      - name: Cache vigil databases
-        uses: actions/cache@v4
+      # Pin to a commit SHA (or a release tag once published) rather than a branch.
+      - uses: apo100l/vigil@main
         with:
-          path: |
-            ${{ runner.temp }}/vigil/intel
-            ${{ runner.temp }}/vigil/osv-db
-          key: vigil-intel-${{ github.run_id }}
-          restore-keys: vigil-intel-
-
-      - name: Update vulnerability / exploit databases (downloads public dumps; sends nothing about the repo)
-        env:
-          VIGIL_WORK_DIR: ${{ runner.temp }}/vigil
-        run: vigil intel update
-
-      - name: Scan
-        env:
-          VIGIL_WORK_DIR: ${{ runner.temp }}/vigil
-        run: |
-          vigil scan . --out "${{ runner.temp }}/out" --fail-on high || echo "VIGIL_FAILED=1" >> "$GITHUB_ENV"
-
-      - name: Upload SARIF
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: ${{ runner.temp }}/out/vigil.sarif
-
-      - name: Report to job summary
-        if: always()
-        run: cat "${{ runner.temp }}/out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
-
-      - name: Fail on high-severity findings
-        if: env.VIGIL_FAILED == '1'
-        run: exit 1
+          fail-on: high                # critical | high | medium | low | never
+          fail-on-exploit: kev         # also fail on dependencies exploited in the wild (CISA KEV)

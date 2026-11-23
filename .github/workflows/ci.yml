@@ -1,0 +1,117 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --quiet -e . pytest
+      - run: python -m pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: zizmor (workflows + action.yml)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --offline --min-severity medium .
+
+  action-e2e:
+    # Runs the composite action exactly as a user would, against a throwaway repo with known-vulnerable deps.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create a fixture repository
+        run: |
+          f="$RUNNER_TEMP/fixture"
+          mkdir -p "$f" && cd "$f"
+          git init -q
+          printf 'PyYAML==5.3\nDjango==3.2.0\n' > requirements.txt
+          printf 'import yaml\n\ndef load(s):\n    return yaml.load(s)\n\ndef run(cmd):\n    return eval(cmd)\n' > app.py
+          git -c user.email=ci@example.invalid -c user.name=ci add -A
+          git -c user.email=ci@example.invalid -c user.name=ci commit -qm fixture
+          echo "FIXTURE=$f" >> "$GITHUB_ENV"
+
+      - name: Run vigil (report only)
+        id: report
+        uses: ./
+        with:
+          path: ${{ env.FIXTURE }}
+          tools: gitleaks,checklist,semgrep,osv,trivy,sbom
+          fail-on: never
+          upload-sarif: "false"
+
+      - name: Check outputs
+        env:
+          FINDINGS: ${{ steps.report.outputs.findings }}
+          EXPLOITABLE: ${{ steps.report.outputs.exploitable }}
+          EXCEEDED: ${{ steps.report.outputs.threshold-exceeded }}
+          BUNDLE: ${{ steps.report.outputs.bundle }}
+          SARIF: ${{ steps.report.outputs.sarif }}
+        run: |
+          echo "findings=$FINDINGS exploitable=$EXPLOITABLE exceeded=$EXCEEDED"
+          test "$FINDINGS" -gt 0
+          test "$EXCEEDED" = "false"
+          test -s "$BUNDLE" && test -s "$SARIF"
+          python - "$BUNDLE" <<'PY'
+          import json, sys
+          b = json.load(open(sys.argv[1]))
+          runs = {r["tool"]: r for r in b["tool_runs"]}
+          for t in ("gitleaks", "checklist", "semgrep", "osv", "trivy", "sbom"):
+              assert runs[t]["status"] == "ok", (t, runs[t])
+          assert "offline" in runs["osv"]["note"], runs["osv"]          # dependency list stayed local
+          deps = [f for f in b["findings"] if f["tool"] == "deps"]
+          assert any(f["package"].lower() == "pyyaml" for f in deps), "expected PyYAML 5.3 advisories"
+          assert all(len({s["tool"] for s in f["extra"]["sources"]}) >= 1 for f in deps)
+          assert b["intel"]["feeds"], "exploit-intel feeds were not loaded"
+          print("ok:", len(b["findings"]), "findings,", len(deps), "merged dependency findings")
+          PY
+
+      - name: Run vigil (must fail on high)
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          path: ${{ env.FIXTURE }}
+          tools: osv,trivy
+          fail-on: high
+          upload-sarif: "false"
+
+      - name: Check the gate failed
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+          EXCEEDED: ${{ steps.gate.outputs.threshold-exceeded }}
+        run: |
+          echo "outcome=$OUTCOME exceeded=$EXCEEDED"
+          test "$OUTCOME" = "failure"
+          test "$EXCEEDED" = "true"

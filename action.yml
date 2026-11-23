@@ -1,0 +1,178 @@
+name: vigil security scan
+description: >-
+  Local-first security scan: scrubs secrets across git history, runs gitleaks, Semgrep, osv-scanner (offline),
+  Trivy, syft+grype, Checkov, Hadolint and zizmor in Docker, enriches dependency CVEs with exploit intel
+  (CISA KEV, EPSS, Exploit-DB, Metasploit) and uploads SARIF to code scanning.
+author: apo100l
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: Repository to scan (checked out with fetch-depth 0 so the whole history is scrubbed).
+    default: "."
+  fail-on:
+    description: Fail when a finding is at or above this severity (critical | high | medium | low | never).
+    default: high
+  fail-on-exploit:
+    description: Fail when a dependency has exploit evidence at this level or stronger (never | kev | weaponized | poc).
+    default: never
+  tools:
+    description: Comma-separated tool subset (default = vigil's default set).
+    default: ""
+  config:
+    description: Trusted vigil config file (TOML) for this workflow, e.g. image mirrors. Optional.
+    default: ""
+  semgrep-offline:
+    description: "true = Semgrep uses only vigil's bundled rules (no registry download)."
+    default: "false"
+  upload-sarif:
+    description: "Upload vigil.sarif to GitHub code scanning (needs `security-events: write`)."
+    default: "true"
+  sarif-category:
+    description: Code scanning category for the upload.
+    default: vigil
+  cache-databases:
+    description: Cache the exploit-intel feeds and offline OSV database between runs.
+    default: "true"
+  python-version:
+    description: Python used to run vigil.
+    default: "3.12"
+
+outputs:
+  findings:
+    description: Number of findings (dependency findings merged across scanners).
+    value: ${{ steps.scan.outputs.findings }}
+  critical:
+    description: Number of Critical findings.
+    value: ${{ steps.scan.outputs.critical }}
+  high:
+    description: Number of High findings.
+    value: ${{ steps.scan.outputs.high }}
+  exploitable:
+    description: Dependency findings with exploit evidence (KEV, Metasploit exploit or public PoC).
+    value: ${{ steps.scan.outputs.exploitable }}
+  threshold-exceeded:
+    description: "'true' if fail-on / fail-on-exploit was hit."
+    value: ${{ steps.scan.outputs.threshold-exceeded }}
+  bundle:
+    description: Path to findings.json (input for the vigil-review workflow).
+    value: ${{ steps.scan.outputs.bundle }}
+  sarif:
+    description: Path to vigil.sarif.
+    value: ${{ steps.scan.outputs.sarif }}
+  report:
+    description: Path to the Markdown report.
+    value: ${{ steps.scan.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install vigil
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: python -m pip install --quiet --disable-pip-version-check git-filter-repo "$ACTION_PATH"
+
+    - name: Check git history depth
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+      run: |
+        if [ "$(git -C "$SCAN_PATH" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+          echo "::warning title=vigil::Shallow clone: only part of the history is scrubbed and scanned. Use actions/checkout with fetch-depth: 0."
+        fi
+
+    - name: Restore vigil databases
+      if: inputs.cache-databases == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/vigil/intel
+          ${{ runner.temp }}/vigil/osv-db
+        key: vigil-db-${{ runner.os }}-${{ github.run_id }}
+        restore-keys: vigil-db-${{ runner.os }}-
+
+    - name: Update vulnerability and exploit databases
+      shell: bash
+      env:
+        VIGIL_WORK_DIR: ${{ runner.temp }}/vigil
+        VIGIL_CONFIG: ${{ inputs.config }}
+      run: |
+        args=(intel update)
+        [ -n "$VIGIL_CONFIG" ] && args+=(--config "$VIGIL_CONFIG")
+        vigil "${args[@]}" || echo "::warning title=vigil::Some databases failed to update; affected checks are skipped or use the cached copy."
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        VIGIL_WORK_DIR: ${{ runner.temp }}/vigil
+        OUT: ${{ runner.temp }}/vigil-out
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        FAIL_ON_EXPLOIT: ${{ inputs.fail-on-exploit }}
+        TOOLS: ${{ inputs.tools }}
+        VIGIL_CONFIG: ${{ inputs.config }}
+        SEMGREP_OFFLINE: ${{ inputs.semgrep-offline }}
+      run: |
+        args=(scan "$SCAN_PATH" --out "$OUT" --fail-on "$FAIL_ON" --fail-on-exploit "$FAIL_ON_EXPLOIT")
+        [ -n "$TOOLS" ] && args+=(--tools "$TOOLS")
+        [ -n "$VIGIL_CONFIG" ] && args+=(--config "$VIGIL_CONFIG")
+        [ "$SEMGREP_OFFLINE" = "true" ] && args+=(--offline)
+        set +e
+        vigil "${args[@]}"
+        rc=$?
+        set -e
+        # 0 = clean, 1 = threshold hit (handled after the SARIF upload); anything else is a real failure
+        # (2 Docker/preconditions, 3 secrets left after scrub, 4 repository is blocklisted).
+        if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+          echo "::error title=vigil::vigil scan failed with exit code $rc"
+          exit "$rc"
+        fi
+        {
+          echo "threshold-exceeded=$([ "$rc" -eq 1 ] && echo true || echo false)"
+          echo "bundle=$OUT/findings.json"
+          echo "sarif=$OUT/vigil.sarif"
+          echo "report=$OUT/report.md"
+          python - "$OUT/findings.json" <<'PY'
+        import json, sys
+        b = json.load(open(sys.argv[1]))
+        f = b["findings"]
+        sev = lambda s: sum(1 for x in f if x["severity"] == s)
+        expl = sum(1 for x in f if ((x.get("extra") or {}).get("exploit") or {}).get("level") in ("kev", "weaponized", "poc"))
+        print(f"findings={len(f)}\ncritical={sev('Critical')}\nhigh={sev('High')}\nexploitable={expl}")
+        PY
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to code scanning
+      if: inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != ''
+      uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: ${{ inputs.sarif-category }}
+
+    - name: Job summary
+      if: always() && steps.scan.outputs.report != ''
+      shell: bash
+      env:
+        REPORT: ${{ steps.scan.outputs.report }}
+      run: |
+        # GitHub caps a step summary at 1 MiB.
+        head -c 900000 "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Enforce thresholds
+      if: steps.scan.outputs.threshold-exceeded == 'true'
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        FAIL_ON_EXPLOIT: ${{ inputs.fail-on-exploit }}
+      run: |
+        echo "::error title=vigil::Findings exceed the configured thresholds (fail-on=$FAIL_ON, fail-on-exploit=$FAIL_ON_EXPLOIT). See the job summary / code scanning."
+        exit 1
