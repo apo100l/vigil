@@ -1,6 +1,7 @@
 # vigil user config — copy to ~/.config/vigil/config.toml
 # Safety lists here (guard.blocked, dast.allowed_hosts) are AUTHORITATIVE: a scanned repo's .vigil.toml
 # can ADD blocked patterns but can never remove them, and can never add a DAST host.
+# Images, work_dir and local semgrep rule paths are honored ONLY here (or in an explicit --config).
 
 [guard]
 # Repositories matching ANY of these (case-insensitive regex, matched against git remote URLs, the repo

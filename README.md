@@ -93,6 +93,10 @@ Images are public and overridable via config / `SECREV`-style env; CodeQL and DA
   `VIGIL_REDACTED_*` placeholders and re-verified before analysis.
 - **Blocklist.** `[guard].blocked` patterns (git remote / path / commit e-mail) make the scanner refuse a
   repository outright — a repo's own config can add blocks but never remove the user's.
+- **Untrusted repo config.** A scanned repo's `.vigil.toml` can only tighten the scan (add blocks, enable
+  tools, add registry Semgrep packs / excludes, stricter `fail_on`, offline on). It can never choose Docker
+  images, `work_dir` or local Semgrep rule paths, disable a tool or loosen `fail_on`; such keys are ignored
+  with a warning. Those belong in the user config or an explicit `--config`.
 - **DAST allowlist.** Active requests only reach hosts in the user-level `[dast].allowed_hosts`; a scanned
   repo cannot add a target.
 - **No bind mounts.** Tools get inputs via `docker cp` into network-less containers, so a scan never

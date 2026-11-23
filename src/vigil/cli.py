@@ -38,6 +38,8 @@ def cmd_check(args) -> int:
     repo = Path(args.path).resolve()
     cfg = load(repo=repo, explicit=Path(args.config) if args.config else None)
     problems = []
+    for w in cfg.warnings:
+        _eprint(f"  [warn] {w}")
     import shutil
     import subprocess
     if not shutil.which("git"):
@@ -82,6 +84,8 @@ def cmd_scan(args) -> int:
         cfg.tools = [t for t in args.tools.split(",") if t in ALL_TOOLS]
     if args.offline:
         cfg.semgrep_offline = True
+    for w in cfg.warnings:
+        _eprint(f"  [warn] {w}")
     if not docker.available():
         _eprint("Docker is not available — run `vigil check` for details.")
         return 2

@@ -57,7 +57,7 @@ def build_bundle(scrub_result: ScrubResult, cfg: Config, runs: list[tools.ToolRu
         generated_at=datetime.now(timezone.utc).isoformat(),
         repo={"name": scrub_result.repo_name, "branch": scrub_result.branch,
               "source_root": scrub_result.source_root, "sanitized_root": scrub_result.sanitized_root},
-        config={"tools": cfg.tools, "fail_on": cfg.fail_on, "sources": cfg.sources},
+        config={"tools": cfg.tools, "fail_on": cfg.fail_on, "sources": cfg.sources, "warnings": cfg.warnings},
         tool_runs=[r.summary() for r in runs],
         findings=[f.to_dict() for f in findings],
         scrub=scrub_result.to_dict(),
