@@ -115,7 +115,7 @@ permissions:
 steps:
   - uses: actions/checkout@v7
     with: { fetch-depth: 0, persist-credentials: false }   # full history for the secret scrub
-  - uses: apo100l/vigil@<commit-sha>
+  - uses: apo100l/vigil@v0.2.0   # or pin the release's commit SHA
     with:
       fail-on: high               # critical | high | medium | low | never
       fail-on-exploit: kev        # never | kev | weaponized | poc

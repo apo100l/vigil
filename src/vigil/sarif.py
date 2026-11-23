@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import __version__
 from .models import Finding, Severity
 
 _LEVEL = {Severity.CRITICAL: "error", Severity.HIGH: "error", Severity.MEDIUM: "warning",
           Severity.LOW: "note", Severity.INFO: "note"}
 
 
-def to_sarif(findings: list[Finding], tool_name: str = "vigil", version: str = "0.1.0") -> dict:
+def to_sarif(findings: list[Finding], tool_name: str = "vigil", version: str = __version__) -> dict:
     rules: dict[str, dict] = {}
     results = []
     for f in findings:

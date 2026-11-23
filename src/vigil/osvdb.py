@@ -22,7 +22,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import docker
+from . import __version__, docker
 
 BUCKET = "https://osv-vulnerabilities.storage.googleapis.com"
 VOLUME = "vigil-osv-db"
@@ -31,7 +31,7 @@ CONTAINER_DIR = "/osvdb"
 DEFAULT_ECOSYSTEMS = ["npm", "PyPI", "Maven", "Go", "crates.io", "RubyGems", "Packagist", "NuGet", "Pub",
                       "Hex", "SwiftURL", "GitHub Actions", "Hackage", "CRAN"]
 MAX_BYTES = 1024 * 1024 * 1024
-USER_AGENT = "vigil-intel/0.1"
+USER_AGENT = f"vigil-intel/{__version__}"
 
 
 def db_dir(work_dir: Path) -> Path:

@@ -22,8 +22,8 @@ jobs:
           fetch-depth: 0               # full history — vigil scrubs secrets across all commits
           persist-credentials: false
 
-      # Pin to a commit SHA (or a release tag once published) rather than a branch.
-      - uses: apo100l/vigil@main
+      # A release tag; for maximum supply-chain safety pin the tag's commit SHA instead.
+      - uses: apo100l/vigil@v0.2.0
         with:
           fail-on: high                # critical | high | medium | low | never
           fail-on-exploit: kev         # also fail on dependencies exploited in the wild (CISA KEV)

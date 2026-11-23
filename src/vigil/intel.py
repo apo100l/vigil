@@ -32,9 +32,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import __version__
 from .models import Finding
 
-USER_AGENT = "vigil-intel/0.1"
+USER_AGENT = f"vigil-intel/{__version__}"
 MAX_FEED_BYTES = 200 * 1024 * 1024
 STALE_DAYS = 7
 
