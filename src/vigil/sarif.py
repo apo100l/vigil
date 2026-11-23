@@ -46,7 +46,7 @@ def to_sarif(findings: list[Finding], tool_name: str = "vigil", version: str = "
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
-            "tool": {"driver": {"name": tool_name, "version": version, "informationUri": "https://github.com/apo100l/ai-security-scan",
+            "tool": {"driver": {"name": tool_name, "version": version, "informationUri": "https://github.com/apo100l/vigil",
                                 "rules": list(rules.values())}},
             "results": results,
         }],

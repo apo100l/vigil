@@ -21,7 +21,7 @@ and the LLM half is restricted to local files only (no MCP, no network, no live 
 
 ```bash
 pipx install git-filter-repo              # or: pip install git-filter-repo
-pip install git+https://github.com/apo100l/ai-security-scan.git
+pip install git+https://github.com/apo100l/vigil.git
 # Docker (Docker Desktop / Colima / OrbStack) must be running.
 ```
 

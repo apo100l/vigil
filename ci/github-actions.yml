@@ -23,7 +23,7 @@ jobs:
         run: pipx install git-filter-repo || pip install --user git-filter-repo
 
       - name: Install vigil
-        run: pip install --user git+https://github.com/apo100l/ai-security-scan.git
+        run: pip install --user git+https://github.com/apo100l/vigil.git
 
       - name: Scan
         env:
