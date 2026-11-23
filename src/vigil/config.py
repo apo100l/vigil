@@ -12,6 +12,8 @@ in ways that cannot reach the host:
 - semgrep.configs: a repo can ADD registry packs (p/..., r/...); semgrep.offline: a repo can only turn it ON.
 - ci.fail_on / ci.fail_on_exploit: a repo can only make them STRICTER.
 - intel.circl (online lookups that disclose CVE IDs): trusted layers only; intel.enabled: repo can't turn it off.
+- scan.online_resolution (dependency list sent to osv.dev/deps.dev/Maven Central): trusted layers only;
+  scan.osv_ecosystems: a repo can ADD ecosystems to the offline OSV download.
 - dast.* (incl. auth): user-level only.
 - sandbox: a repo may describe how its app runs (dockerfile, context, port, health_path, ready_timeout, env, vars);
   build_network / memory / cpus are trusted-only. Running the sandbox at all is an explicit `vigil validate`.
@@ -51,6 +53,9 @@ DEFAULT_IMAGES = {
 DEFAULT_TOOLS = ["gitleaks", "checklist", "semgrep", "osv", "trivy", "checkov", "hadolint", "sbom", "zizmor"]
 ALL_TOOLS = DEFAULT_TOOLS + ["codeql"]
 
+_OSV_DEFAULT = ["npm", "PyPI", "Maven", "Go", "crates.io", "RubyGems", "Packagist", "NuGet", "Pub", "Hex",
+                "SwiftURL", "GitHub Actions", "Hackage", "CRAN"]
+
 DEFAULT_EXCLUDES = ["node_modules", "vendor", ".venv", "venv", "dist", "build", "target", ".git"]
 
 
@@ -72,6 +77,10 @@ class Config:
     work_dir: Path = field(default_factory=lambda: Path(os.environ.get("VIGIL_WORK_DIR") or Path.home() / ".cache" / "vigil"))
     sources: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # Dependency scanners resolve/look up packages ONLINE only if the user opts in (osv -> api.osv.dev +
+    # api.deps.dev, trivy -> Maven Central). Default: osv --offline (no network), trivy --offline-scan.
+    online_resolution: bool = False
+    osv_ecosystems: list[str] = field(default_factory=lambda: list(_OSV_DEFAULT))
     intel_enabled: bool = True          # offline exploit-intel enrichment from cached feeds
     intel_circl: bool = False           # online CIRCL lookups (sends CVE IDs) — trusted layers only
     fail_on_exploit: str = "never"      # never | poc | weaponized | kev
@@ -114,6 +123,10 @@ def _apply_trusted(cfg: Config, layer: dict) -> None:
     scan = layer.get("scan", {})
     if "exclude" in scan:
         cfg.excludes = list(scan["exclude"])
+    if "online_resolution" in scan:
+        cfg.online_resolution = bool(scan["online_resolution"])
+    if "osv_ecosystems" in scan:
+        cfg.osv_ecosystems = [str(e) for e in scan["osv_ecosystems"]]
     sg = layer.get("semgrep", {})
     if "configs" in sg:
         cfg.semgrep_configs = list(sg["configs"])
@@ -160,6 +173,10 @@ def _apply_untrusted(cfg: Config, layer: dict, src: str) -> None:
     scan = layer.get("scan", {})
     if "exclude" in scan:
         cfg.excludes += [e for e in scan["exclude"] if e not in cfg.excludes]
+    if scan.get("online_resolution"):
+        ignore("scan.online_resolution (sending the dependency list out is a user decision)")
+    if "osv_ecosystems" in scan:  # downloading more public dumps reveals nothing; dropping some would weaken
+        cfg.osv_ecosystems += [str(e) for e in scan["osv_ecosystems"] if str(e) not in cfg.osv_ecosystems]
     sg = layer.get("semgrep", {})
     if "configs" in sg:
         local = [c for c in sg["configs"] if not _is_registry(c)]

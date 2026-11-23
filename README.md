@@ -9,8 +9,9 @@ Local-first application security scanner. Two halves that compose:
    hunting → adversarial triage → independent validation → a human-readable report with **real,
    reproducible exploitation steps** per confirmed finding.
 
-Everything runs against a **secret-scrubbed clone**; the deterministic half sends no code off the machine,
-and the LLM half is restricted to local files only (no MCP, no network, no live probing).
+Everything runs against a **secret-scrubbed clone**. The deterministic half sends neither code nor the
+dependency list off the machine (scanners only *download* public databases), and the LLM half is restricted
+to local files only (no MCP, no network, no live probing).
 
 > Design note: vigil is a clean-room reimplementation. It reuses general security ideas and takes
 > methodology inspiration from the OWASP Top 10 and Cloudflare's open
@@ -46,7 +47,7 @@ vigil dast  https://dev.host  # DAST — only against hosts in [dast].allowed_ho
 vigil dast  https://dev.host --endpoints .vigil-out/endpoints.json [--active]   # grey-box, review-seeded
 vigil validate                # replay the review's PoCs against the app in an isolated sandbox
 vigil report .vigil-out/findings.json   # re-render the Markdown report
-vigil intel update            # download exploit-intel feeds (run daily/weekly; ~26 MB)
+vigil intel update            # download exploit-intel feeds + offline OSV DB (daily/weekly; ~330 MB first time)
 vigil intel lookup CVE-2021-44228
 ```
 
@@ -154,6 +155,11 @@ Images are public and pinned by digest (`config.py`); override them in the user 
   `VIGIL_REDACTED_*` placeholders and re-verified before analysis.
 - **Blocklist.** `[guard].blocked` patterns (git remote / path / commit e-mail) make the scanner refuse a
   repository outright — a repo's own config can add blocks but never remove the user's.
+- **Dependency list stays local.** osv-scanner runs `--offline` in a container with **no network** against
+  per-ecosystem OSV dumps downloaded by `vigil intel update` (a fixed ecosystem list, not the project's);
+  trivy runs with `--offline-scan` (no Maven Central lookups). Trade-off: Maven `pom.xml` projects without a
+  lockfile lose *transitive* dependency resolution. `[scan].online_resolution = true` in the user config
+  restores it — and sends package names/versions to api.osv.dev, api.deps.dev and Maven Central.
 - **Untrusted repo config.** A scanned repo's `.vigil.toml` can only tighten the scan (add blocks, enable
   tools, add registry Semgrep packs / excludes, stricter `fail_on`, offline on). It can never choose Docker
   images, `work_dir` or local Semgrep rule paths, disable a tool or loosen `fail_on`; such keys are ignored

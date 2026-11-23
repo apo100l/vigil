@@ -25,6 +25,20 @@ jobs:
       - name: Install vigil
         run: pip install --user git+https://github.com/apo100l/vigil.git
 
+      - name: Cache vigil databases
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vigil/intel
+            ${{ runner.temp }}/vigil/osv-db
+          key: vigil-intel-${{ github.run_id }}
+          restore-keys: vigil-intel-
+
+      - name: Update vulnerability / exploit databases (downloads public dumps; sends nothing about the repo)
+        env:
+          VIGIL_WORK_DIR: ${{ runner.temp }}/vigil
+        run: vigil intel update
+
       - name: Scan
         env:
           VIGIL_WORK_DIR: ${{ runner.temp }}/vigil

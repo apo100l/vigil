@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import docker
+from .. import docker, osvdb
 from ..config import Config
 from ..models import Finding, Severity
 from .base import Tool, ToolRun, rel, score_to_severity
@@ -16,11 +16,22 @@ class OsvScanner(Tool):
 
     def run(self, repo: Path, cfg: Config, out: Path) -> ToolRun:
         d = out / "osv"
-        res = docker.run(cfg.images["osv"], ["--format", "json", "--output", "/out/osv.json", "-r", "/src"],
-                         inputs={"/src": repo}, output_dir="/out", host_out=d, network=True)
+        args = ["--format", "json", "--output", "/out/osv.json", "-r", "/src"]
+        if cfg.online_resolution:
+            # Opt-in: package names/versions/hashes go to api.osv.dev (+ api.deps.dev for Maven resolution).
+            res = docker.run(cfg.images["osv"], args, inputs={"/src": repo}, output_dir="/out", host_out=d, network=True)
+            mode = "online (dependency list sent to osv.dev)"
+        else:
+            if not osvdb.present(cfg.work_dir):
+                return ToolRun(self.name, "skipped", note="no local OSV database — run `vigil intel update`")
+            res = docker.run(cfg.images["osv"], ["--offline", *args], inputs={"/src": repo}, output_dir="/out",
+                             host_out=d, network=False, volumes={osvdb.VOLUME: f"{osvdb.CONTAINER_DIR}:ro"},
+                             env={"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": osvdb.CONTAINER_DIR})
+            mode = "offline (no network)"
+        network = cfg.online_resolution
         report = d / "osv.json"
         if not report.is_file():
-            return ToolRun(self.name, "failed", note=(res.stderr or res.stdout)[-400:], network=True)
+            return ToolRun(self.name, "failed", note=(res.stderr or res.stdout)[-400:], network=network)
         findings = []
         for result in json.loads(report.read_text() or "{}").get("results", []):
             src = rel((result.get("source", {}) or {}).get("path", ""))
@@ -38,7 +49,7 @@ class OsvScanner(Tool):
                         url=(v.get("references") or [{}])[0].get("url", ""),
                         cwe=[c for c in (v.get("database_specific", {}) or {}).get("cwe_ids", [])],
                     ))
-        return ToolRun(self.name, "ok", findings, raw=["osv/osv.json"], network=True)
+        return ToolRun(self.name, "ok", findings, note=mode, raw=["osv/osv.json"], network=network)
 
 
 def _osv_severity(v: dict) -> Severity:
@@ -68,9 +79,11 @@ class Trivy(Tool):
 
     def run(self, repo: Path, cfg: Config, out: Path) -> ToolRun:
         d = out / "trivy"
-        res = docker.run(cfg.images["trivy"],
-                         ["fs", "--quiet", "--scanners", "vuln,secret,misconfig", "--format", "json",
-                          "--output", "/out/trivy.json", "/src"],
+        args = ["fs", "--quiet", "--scanners", "vuln,secret,misconfig", "--format", "json",
+                "--output", "/out/trivy.json"]
+        if not cfg.online_resolution:
+            args.append("--offline-scan")  # no Maven Central lookups; network is used only for the vuln DB
+        res = docker.run(cfg.images["trivy"], [*args, "/src"],
                          inputs={"/src": repo}, output_dir="/out", host_out=d, network=True,
                          volumes={"vigil-trivy-cache": "/root/.cache/trivy"}, timeout=1200)
         report = d / "trivy.json"

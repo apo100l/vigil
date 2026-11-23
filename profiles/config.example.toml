@@ -35,6 +35,12 @@ allowed_hosts = [
 # enabled = ["gitleaks", "checklist", "semgrep", "osv", "trivy", "sbom", "checkov", "hadolint", "zizmor"]
 # codeql = true   # opt-in; needs the codeql CLI + a license that covers your code (see tools/codeql.py)
 
+[scan]
+# online_resolution = false   # true = osv-scanner online (api.osv.dev + api.deps.dev) and trivy Maven Central
+#                             # lookups: better transitive Maven coverage, but your dependency list leaves the machine
+# osv_ecosystems = ["npm", "PyPI", "Maven", "Go", ...]   # offline OSV dumps to download (fixed list)
+# exclude = ["third_party"]
+
 [semgrep]
 # offline = true                     # bundled rules only (incl. vigil's LLM/AI rules), no registry download
 # configs = ["p/default", "p/python", "./my-rules"]   # registry packs and/or local rule paths

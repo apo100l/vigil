@@ -20,7 +20,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, docker, intel, sarif
+from . import __version__, docker, intel, osvdb, sarif
 from .config import ALL_TOOLS, Config, load, user_config_path
 from .guard import GuardError, blocked_match
 from .models import Finding, Severity
@@ -143,11 +143,27 @@ def cmd_intel(args) -> int:
         names = args.feeds.split(",") if args.feeds else None
         print(f"Downloading exploit-intel feeds into {intel.intel_dir(cfg.work_dir)} (full feeds; nothing about "
               "your projects is sent)")
-        res = intel.update(cfg.work_dir, names)
+        exploit_feeds = [n for n in (names or list(intel.FEEDS)) if n != "osv"]
+        res = intel.update(cfg.work_dir, exploit_feeds) if exploit_feeds else {}
         for name, r in res.items():
             extra = f"{r['bytes'] / 1048576:.1f} MB" if r.get("bytes") else r.get("error", "")
             print(f"  {r['status']:7s} {name:5s} {extra}")
-        return 0 if all(r["status"] == "ok" for r in res.values()) else 1
+        ok = all(r["status"] == "ok" for r in res.values())
+        if names is None or "osv" in names:
+            print(f"Updating the offline OSV database ({len(cfg.osv_ecosystems)} ecosystems, fixed list — "
+                  "not derived from any project)")
+            ores = osvdb.update(cfg.work_dir, cfg.osv_ecosystems)
+            for eco, r in ores.items():
+                extra = f"{r['bytes'] / 1048576:.1f} MB" if r.get("bytes") else r.get("error", "")
+                print(f"  {r['status']:9s} osv/{eco:15s} {extra}")
+            ok = ok and all(r["status"] != "failed" for r in ores.values())
+            if docker.available():
+                osvdb.sync_volume(cfg.work_dir, cfg.images["osv"])
+                print(f"  synced into docker volume {osvdb.VOLUME}")
+            else:
+                print("  [warn] Docker not available — OSV DB not synced into the volume yet")
+                ok = False
+        return 0 if ok else 1
     if args.action == "status":
         for name, s in intel.status(cfg.work_dir).items():
             if not s["present"]:
@@ -155,7 +171,11 @@ def cmd_intel(args) -> int:
             else:
                 flag = "stale" if s["stale"] else "ok"
                 print(f"  [{flag:7s}] {name:5s} fetched {s['fetched_at']} ({s['age_days']} days ago)")
+        st = osvdb.status(cfg.work_dir)
+        print(f"  [{'ok' if st else 'missing':7s}] osv   {len(st)} ecosystem(s), "
+              f"{sum(m.get('bytes', 0) for m in st.values()) / 1048576:.0f} MB")
         print(f"  CIRCL online lookups: {'ON' if cfg.intel_circl else 'off'} ([intel].circl in user config)")
+        print(f"  Online dependency resolution: {'ON' if cfg.online_resolution else 'off'} ([scan].online_resolution)")
         return 0
     # lookup
     db = intel.load(cfg.work_dir)
@@ -303,7 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     it = sub.add_parser("intel", help="exploit intelligence feeds (CISA KEV, EPSS, Exploit-DB, Metasploit, CIRCL)")
     it.add_argument("action", choices=["update", "status", "lookup"])
     it.add_argument("ids", nargs="*", help="lookup: CVE IDs")
-    it.add_argument("--feeds", help=f"update: comma-separated subset of {','.join(intel.FEEDS)}")
+    it.add_argument("--feeds", help=f"update: comma-separated subset of {','.join(intel.FEEDS)},osv")
     it.add_argument("--config")
     it.set_defaults(func=cmd_intel)
 
