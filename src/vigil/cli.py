@@ -2,7 +2,8 @@
 
 Commands:
   vigil scan [PATH]      scrub secrets, run the deterministic tool suite, write a findings bundle (+ SARIF)
-  vigil dast TARGET      active checks against an allow-listed DEV host
+  vigil dast TARGET      active checks against an allow-listed DEV host (auth header, review-seeded URLs)
+  vigil validate         replay the LLM review's PoCs against the app in an isolated Docker sandbox
   vigil report BUNDLE    render a Markdown report from a bundle (deterministic, no LLM)
   vigil check [PATH]     preconditions check (Docker, git-filter-repo, blocklist)
   vigil tools            list available tools and image status
@@ -178,8 +179,15 @@ def cmd_dast(args) -> int:
         _eprint("Docker is not available.")
         return 2
     out_dir = Path(args.out).resolve() if args.out else Path.cwd() / ".vigil-out" / "dast"
+    endpoints = []
+    if args.endpoints:
+        data = json.loads(Path(args.endpoints).read_text())
+        endpoints = data.get("endpoints", []) if isinstance(data, dict) else data
+    if args.active:
+        _eprint(f"ACTIVE scan against {args.target}: ZAP will send attack payloads (allow-listed DEV host only).")
     try:
-        runs = run_dast(args.target, cfg, out_dir / "raw", args.tools.split(",") if args.tools else None)
+        runs = run_dast(args.target, cfg, out_dir / "raw", args.tools.split(",") if args.tools else None,
+                        endpoints=endpoints, active=args.active, unsafe_seed=args.unsafe_seed)
     except GuardError as e:
         _eprint(f"REFUSED: {e}")
         return 4
@@ -193,6 +201,45 @@ def cmd_dast(args) -> int:
         _eprint(f"  {r.status:7s} {r.tool:8s} {len(r.findings):4d} finding(s)  {r.note}")
     print(f"DAST findings: {len(findings)} ({_sev_line([f.to_dict() for f in findings])})")
     print(f"Output: {out_dir}")
+    return 0
+
+
+def cmd_validate(args) -> int:
+    from .sandbox import SandboxError, load_pocs, validate
+    out_dir = Path(args.out).resolve() if args.out else Path.cwd() / ".vigil-out"
+    bundle_path = Path(args.bundle) if args.bundle else out_dir / "findings.json"
+    if not bundle_path.is_file():
+        _eprint(f"No scan bundle at {bundle_path} — run `vigil scan` first (the sandbox builds the SANITIZED clone).")
+        return 2
+    repo = json.loads(bundle_path.read_text()).get("repo", {})
+    root, source = Path(repo.get("sanitized_root", "")), Path(repo.get("source_root", ""))
+    if not (root / ".git").is_dir():
+        _eprint(f"Sanitized clone {root} is gone — re-run `vigil scan`.")
+        return 2
+    cfg = load(repo=source if source.is_dir() else None, explicit=Path(args.config) if args.config else None)
+    for w in cfg.warnings:
+        _eprint(f"  [warn] {w}")
+    hit = blocked_match(source, cfg.blocked) if source.is_dir() else None
+    if hit:
+        _eprint(f"REFUSED: repository matches blocklist pattern {hit[0]!r}")
+        return 4
+    pocs_path = Path(args.pocs) if args.pocs else out_dir / "pocs.json"
+    if not pocs_path.is_file():
+        _eprint(f"No PoCs at {pocs_path} — run the vigil-review workflow first (it writes .vigil-out/pocs.json).")
+        return 2
+    if not docker.available():
+        _eprint("Docker is not available.")
+        return 2
+    try:
+        pocs = load_pocs(pocs_path)
+        res = validate(root, pocs, cfg, out_dir / "sandbox", keep=args.keep, log=_eprint)
+    except SandboxError as e:
+        _eprint(f"Sandbox failed: {e}")
+        return 3
+    c = res.get("counts", {})
+    print(f"Validation: {c.get('reproduced', 0)} reproduced, {c.get('not_reproduced', 0)} not reproduced, "
+          f"{c.get('error', 0)} error, {c.get('skipped', 0)} skipped")
+    print(f"Report:  {out_dir / 'sandbox' / 'validation.md'}")
     return 0
 
 
@@ -233,6 +280,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     ds = sub.add_parser("dast", help="active checks against an allow-listed target")
     ds.add_argument("target"), ds.add_argument("--config"), ds.add_argument("--out"), ds.add_argument("--tools")
+    ds.add_argument("--endpoints", help="endpoints.json from the vigil-review workflow: seed these URLs")
+    ds.add_argument("--active", action="store_true", help="ZAP active scan (sends attack payloads; DEV only)")
+    ds.add_argument("--unsafe-seed", action="store_true", help="also seed non-GET endpoints (may change DEV data)")
+
+    va = sub.add_parser("validate", help="replay review PoCs against the app in an isolated Docker sandbox")
+    va.add_argument("--pocs", help="default: .vigil-out/pocs.json")
+    va.add_argument("--bundle", help="default: .vigil-out/findings.json")
+    va.add_argument("--out"), va.add_argument("--config")
+    va.add_argument("--keep", action="store_true", help="keep the built app image")
+    va.set_defaults(func=cmd_validate)
     ds.set_defaults(func=cmd_dast)
 
     rp = sub.add_parser("report", help="render Markdown from a findings bundle")

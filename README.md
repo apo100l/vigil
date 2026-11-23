@@ -42,10 +42,48 @@ vigil check .                 # preconditions (Docker, git-filter-repo, blocklis
 vigil scan  .                 # scrub + scan; writes ./.vigil-out/{findings.json,vigil.sarif,report.md}
 vigil scan  . --offline       # semgrep: bundled rules only (incl. vigil's LLM/AI rules), no downloads
 vigil tools                   # list tools and image status
-vigil dast  https://dev.host  # active checks — only against hosts in [dast].allowed_hosts
+vigil dast  https://dev.host  # DAST — only against hosts in [dast].allowed_hosts
+vigil dast  https://dev.host --endpoints .vigil-out/endpoints.json [--active]   # grey-box, review-seeded
+vigil validate                # replay the review's PoCs against the app in an isolated sandbox
 vigil report .vigil-out/findings.json   # re-render the Markdown report
 vigil intel update            # download exploit-intel feeds (run daily/weekly; ~26 MB)
 vigil intel lookup CVE-2021-44228
+```
+
+### Sandbox validation (`vigil validate`)
+
+The `vigil-review` workflow writes, next to the bundle, `pocs.json` (each confirmed finding's PoC as declarative
+HTTP steps with expectations) and `endpoints.json` (routes found in recon). `vigil validate` then:
+
+1. builds the app image from the **sanitized clone** (`[sandbox].dockerfile`, default `Dockerfile`);
+2. runs it on a fresh `docker network create --internal` network — **no route to the internet, LAN or host** —
+   with capabilities dropped, `no-new-privileges`, pid/memory/CPU limits and no mounts;
+3. replays each PoC from a runner container on that network and marks it ✅ reproduced / ❌ not reproduced /
+   ⚠️ error. PoCs are data, never code; the runner only talks to the app and its own **canary** listener
+   (`{{CANARY}}`), which proves blind SSRF/RCE/XXE/JNDI callbacks;
+4. removes the container, network and image; writes `.vigil-out/sandbox/validation.{md,json}`, `app.log`, `build.log`.
+
+```toml
+# .vigil.toml in the app repo — how the app runs (a repo may set only these keys)
+[sandbox]
+dockerfile = "Dockerfile"
+port = 8080
+health_path = "/health"
+env  = { APP_ENV = "test" }
+vars = { USER = "alice", PASSWORD = "test-only-pass" }   # seed accounts PoCs may use as {{USER}}/{{PASSWORD}}
+```
+
+### Grey-box DAST
+
+`vigil dast` uses ZAP's Automation Framework: optional seed requests for the routes from `endpoints.json`
+(GET/HEAD only unless `--unsafe-seed`; `/users/{id}` → `/users/1`; other hosts never), spider, passive scan, and
+an **active** scan only with `--active`. An auth header from the user config is sent by ZAP and nuclei:
+
+```toml
+# ~/.config/vigil/config.toml
+[dast.auth]
+header = "Authorization"
+value_env = "VIGIL_DAST_AUTH"     # export VIGIL_DAST_AUTH="Bearer <dev token>" — never stored in config
 ```
 
 ### Exploit intelligence
@@ -124,6 +162,11 @@ Images are public and pinned by digest (`config.py`); override them in the user 
   repo cannot add a target.
 - **No bind mounts.** Tools get inputs via `docker cp` into network-less containers, so a scan never
   silently reports "clean" because the Docker VM couldn't see the files.
+- **Sandbox.** `vigil validate` is always an explicit command; the app runs on an internal Docker network with no
+  egress, dropped capabilities and no mounts, built from the secret-scrubbed clone. A repo may describe how its app
+  runs, never the build network or resource limits.
+- **DAST credentials** come only from an env var named in the user config; they are redacted from tool notes and
+  never written to the bundle or reports.
 - **LLM isolation.** The review agent is tool-allowlisted (no MCP / no web) and is told never to execute
   code or probe a live endpoint; unprovable claims become `needs_validation`, not assertions.
 

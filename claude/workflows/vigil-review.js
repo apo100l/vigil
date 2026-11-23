@@ -168,6 +168,8 @@ Produce:
   {id (stable kebab-case), title, kind (entrypoint|auth|dataflow|config|crypto|business-logic|supply-chain|client|other),
    paths:[repo-relative files/dirs], why}. Cover every entrypoint (HTTP routes, queue/event consumers, CLI/cron, IPC,
    deep links), auth/authz, and sensitive data handling. Prefer 6-20 units.
+- endpoints: every HTTP route you can find in the code (used to seed DAST): {method, path (as routed, e.g.
+  /api/users/{id}), auth (none|user|admin|unknown), params:[names], source (path:line)}. Empty for non-HTTP apps.
 
 Return the structured recon.`,
 	{ label: 'recon', phase: 'Recon', schema: {
@@ -177,6 +179,10 @@ Return the structured recon.`,
 			units: { type: 'array', items: { type: 'object', required: ['id', 'title', 'paths'], properties: {
 				id: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' },
 				paths: { type: 'array', items: { type: 'string' } }, why: { type: 'string' },
+			} } },
+			endpoints: { type: 'array', items: { type: 'object', required: ['method', 'path'], properties: {
+				method: { type: 'string' }, path: { type: 'string' }, auth: { type: 'string' },
+				params: { type: 'array', items: { type: 'string' } }, source: { type: 'string' },
 			} } },
 		},
 	} }
@@ -440,6 +446,16 @@ const VALIDATION_SCHEMA = {
 			type: { type: 'string', enum: ['http-request', 'request-sequence', 'script', 'conceptual'] },
 			preconditions: { type: 'string' }, steps: { type: 'string', description: 'concrete reproducible exploitation steps (curl/script); against DEV/staging only' },
 			expectedResult: { type: 'string' }, safetyNote: { type: 'string' },
+			sandbox: { type: 'array', description: 'machine-readable HTTP steps for `vigil validate`; [] if not HTTP-reproducible',
+				items: { type: 'object', required: ['method', 'path'], properties: {
+					method: { type: 'string' }, path: { type: 'string' },
+					headers: { type: 'object' }, body: {},
+					capture: { type: 'object', description: '{VAR: regex with one group} taken from this response' },
+					expect: { type: 'object', properties: {
+						status: {}, bodyContains: {}, bodyNotContains: {}, bodyRegex: {}, headerContains: { type: 'object' },
+						minElapsed: { type: 'number' }, canary: { type: 'boolean' }, canaryWait: { type: 'number' },
+					} },
+				} } },
 		} },
 		remediation: { type: 'object', required: ['fix'], properties: {
 			rootCause: { type: 'string' }, fix: { type: 'string' }, codePointer: { type: 'string' },
@@ -455,6 +471,14 @@ remediation.
 PoC RULES: source-first; the steps must be real and copy-pasteable (exact method/path/headers/body, or a script), aimed
 at a DEV/STAGING environment the owner controls${A.devHost ? ` (base URL ${A.devHost})` : ''}. NEVER target production; mask
 any sensitive values; mark it authorized-testing-only. Do NOT execute anything yourself and do NOT probe a live host.
+SANDBOX PoC (poc.sandbox): ALSO express the PoC as declarative HTTP steps that \`vigil validate\` replays against the app
+running in an isolated, network-less sandbox. Each step: {method, path (relative, starts with "/"), headers?, body?
+(object => JSON), capture? {VAR: "regex with one (group)"}, expect {status?, bodyContains?, bodyNotContains?, bodyRegex?,
+headerContains? {Header: substring}, minElapsed? (seconds, time-based blind), canary? true}}. Template variables:
+{{CANARY}} = a URL the app must call for blind SSRF/RCE/XXE/JNDI (then expect.canary=true); {{USER}} / {{PASSWORD}} or
+other seed-account vars defined by the owner in [sandbox].vars; {{VAR}} from an earlier capture. The expectations must
+PROVE the result (e.g. another user's data marker, a file signature like "root:x:0:0", a canary hit) — not merely
+"status 200". Use [] when the finding is not reproducible over HTTP (CLI, crypto, config, supply-chain).
 ${METHOD}
 FINDING (JSON): ${JSON.stringify({ id: c.id, title: c.title, vulnClass: c.vulnClass, location: c.location, source: c.source, control: c.control, boundary: c.boundary, result: c.result, trace: c.trace, cvss: c.cvss }, null, 2)}
 Return structured validation (id MUST equal ${JSON.stringify(c.id)}).`,
@@ -519,7 +543,32 @@ Return {markdownPath, written, notes}.`,
 	} }
 )
 
+// ---------------------------------------------------------------------------
+// Export machine-readable artifacts for `vigil validate` (sandbox) and `vigil dast --endpoints`.
+// ---------------------------------------------------------------------------
+const OUT_DIR = BUNDLE_PATH.replace(/[^/]*$/, '') || './'
+const pocsExport = { pocs: finalConfirmed.filter((c) => c.poc && Array.isArray(c.poc.sandbox) && c.poc.sandbox.length)
+	.map((c) => ({ id: `POC-${c.id}`, findingId: c.id, title: c.title, steps: c.poc.sandbox })) }
+const endpointsExport = { endpoints: (recon.endpoints || []).slice(0, 500) }
+const exported = await ask(
+	`Write two JSON files EXACTLY as given (byte-for-byte content, pretty-printing allowed), using Bash with a quoted
+heredoc (cat > FILE <<'VIGIL_JSON_EOF' ... VIGIL_JSON_EOF). Do not modify the content. Then verify each parses:
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' FILE.
+FILE 1: ${JSON.stringify(OUT_DIR + 'pocs.json')}
+${JSON.stringify(pocsExport, null, 2)}
+FILE 2: ${JSON.stringify(OUT_DIR + 'endpoints.json')}
+${JSON.stringify(endpointsExport, null, 2)}
+Return {written: true|false, notes}.`,
+	{ label: 'export', phase: 'Report', schema: { type: 'object', required: ['written'],
+		properties: { written: { type: 'boolean' }, notes: { type: 'string' } } } },
+	{ required: false }
+)
+
 return {
+	pocsFile: exported && exported.written ? OUT_DIR + 'pocs.json' : null,
+	endpointsFile: exported && exported.written ? OUT_DIR + 'endpoints.json' : null,
+	sandboxPocs: pocsExport.pocs.length, endpoints: endpointsExport.endpoints.length,
+	next: 'vigil validate   # replay PoCs in the sandbox;   vigil dast <dev-url> --endpoints ' + OUT_DIR + 'endpoints.json',
 	repo: REPO, branch: BRANCH, reportPath: report && report.markdownPath,
 	confirmedCount: finalConfirmed.length, needsValidationCount: needsValidation.length,
 	rejectedAtValidation: rejectedAtValidation.length, severityBreakdown: sevCount,

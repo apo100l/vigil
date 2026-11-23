@@ -58,7 +58,9 @@ def run(
     inputs: dict[str, Path] | None = None,
     output_dir: str | None = None,
     host_out: Path | None = None,
-    network: bool = False,
+    network: bool | str = False,
+    network_aliases: list[str] | None = None,
+    extra_create: list[str] | None = None,
     entrypoint: str | None = None,
     env: dict[str, str] | None = None,
     workdir: str | None = None,
@@ -69,11 +71,17 @@ def run(
 
     If `output_dir` (a container path) is given, it is created writable before start and copied back to
     `host_out` afterwards. `volumes` maps NAMED docker volumes (caches, never host paths) to container paths.
+    `network`: False = no network, True = default bridge, a string = that (e.g. internal sandbox) network.
     """
     ensure_image(image)
     create = ["create"]
-    if not network:
+    if network is False:
         create += ["--network", "none"]
+    elif isinstance(network, str):
+        create += ["--network", network]
+        for alias in network_aliases or []:
+            create += ["--network-alias", alias]
+    create += list(extra_create or [])
     for k, v in (env or {}).items():
         create += ["-e", f"{k}={v}"]
     if entrypoint is not None:

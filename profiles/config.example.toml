@@ -20,6 +20,17 @@ allowed_hosts = [
   # "staging.myapp.example:8443",
 ]
 
+[dast.auth]
+# header = "Authorization"
+# value_env = "VIGIL_DAST_AUTH"   # name of the env var holding the header value (e.g. "Bearer <dev token>")
+
+[sandbox]
+# build_network = true   # docker build may download dependencies; false = --network none
+# memory = "2g"
+# cpus = "2"
+# App description (dockerfile, context, port, health_path, ready_timeout, env, vars) usually lives in the
+# app repo's .vigil.toml — see README "Sandbox validation".
+
 [tools]
 # enabled = ["gitleaks", "checklist", "semgrep", "osv", "trivy", "sbom", "checkov", "hadolint", "zizmor"]
 # codeql = true   # opt-in; needs the codeql CLI + a license that covers your code (see tools/codeql.py)

@@ -12,6 +12,9 @@ in ways that cannot reach the host:
 - semgrep.configs: a repo can ADD registry packs (p/..., r/...); semgrep.offline: a repo can only turn it ON.
 - ci.fail_on / ci.fail_on_exploit: a repo can only make them STRICTER.
 - intel.circl (online lookups that disclose CVE IDs): trusted layers only; intel.enabled: repo can't turn it off.
+- dast.* (incl. auth): user-level only.
+- sandbox: a repo may describe how its app runs (dockerfile, context, port, health_path, ready_timeout, env, vars);
+  build_network / memory / cpus are trusted-only. Running the sandbox at all is an explicit `vigil validate`.
 - scan.exclude: a repo can ADD excludes (vendored code etc.), never drop the defaults.
 Anything a repo tries beyond that is ignored and recorded in Config.warnings.
 """
@@ -39,6 +42,8 @@ DEFAULT_IMAGES = {
     "zizmor": "ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516",
     "nuclei": "projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb",
     "zap": "ghcr.io/zaproxy/zaproxy:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af",
+    # PoC runner for `vigil validate` (stdlib-only script, runs inside the sandbox network)
+    "runner": "python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90",
 }
 
 # CodeQL is opt-in: its license only covers open-source code / academic research unless you
@@ -70,6 +75,15 @@ class Config:
     intel_enabled: bool = True          # offline exploit-intel enrichment from cached feeds
     intel_circl: bool = False           # online CIRCL lookups (sends CVE IDs) — trusted layers only
     fail_on_exploit: str = "never"      # never | poc | weaponized | kev
+    # DAST auth header (user config / env only). The VALUE is read from an env var, never stored in config.
+    dast_auth_header: str = "Authorization"
+    dast_auth_value_env: str = ""
+    # Sandbox (`vigil validate`): how to build/run the app. A repo may describe how it runs (sandbox_app);
+    # resource limits and build networking are trusted-only.
+    sandbox_app: dict = field(default_factory=dict)
+    sandbox_build_network: bool = True
+    sandbox_memory: str = "2g"
+    sandbox_cpus: str = "2"
 
 
 def _read(path: Path) -> dict:
@@ -82,6 +96,7 @@ def _split_env(name: str) -> list[str]:
 
 
 FAIL_ORDER = ["never", "critical", "high", "medium", "low"]  # later = stricter
+SANDBOX_APP_KEYS = ("dockerfile", "context", "port", "health_path", "ready_timeout", "env", "vars")
 EXPLOIT_FAIL_ORDER = ["never", "kev", "weaponized", "poc"]  # later = stricter
 
 
@@ -115,6 +130,14 @@ def _apply_trusted(cfg: Config, layer: dict) -> None:
         cfg.intel_enabled = bool(intel["enabled"])
     if "circl" in intel:
         cfg.intel_circl = bool(intel["circl"])
+    sbx = layer.get("sandbox", {})
+    cfg.sandbox_app.update({k: v for k, v in sbx.items() if k in SANDBOX_APP_KEYS})
+    if "build_network" in sbx:
+        cfg.sandbox_build_network = bool(sbx["build_network"])
+    if "memory" in sbx:
+        cfg.sandbox_memory = str(sbx["memory"])
+    if "cpus" in sbx:
+        cfg.sandbox_cpus = str(sbx["cpus"])
 
 
 def _apply_untrusted(cfg: Config, layer: dict, src: str) -> None:
@@ -160,6 +183,10 @@ def _apply_untrusted(cfg: Config, layer: dict, src: str) -> None:
             cfg.fail_on_exploit = fx
         elif fx != cfg.fail_on_exploit:
             ignore(f"ci.fail_on_exploit = {fx!r} (looser than {cfg.fail_on_exploit!r})")
+    sbx = layer.get("sandbox", {})
+    cfg.sandbox_app.update({k: v for k, v in sbx.items() if k in SANDBOX_APP_KEYS})
+    for k in sorted(set(sbx) - set(SANDBOX_APP_KEYS)):
+        ignore(f"sandbox.{k}")
     intel = layer.get("intel", {})
     if "circl" in intel:
         ignore("intel.circl (online lookups are a user decision)")
@@ -194,6 +221,9 @@ def load(repo: Path | None = None, explicit: Path | None = None) -> Config:
     ))
     # DAST allowlist: user-level + env only.
     cfg.dast_allowed_hosts = list(dict.fromkeys(user.get("dast", {}).get("allowed_hosts", []) + _split_env("VIGIL_DAST_ALLOWED")))
+    auth = user.get("dast", {}).get("auth", {})
+    cfg.dast_auth_header = auth.get("header", cfg.dast_auth_header)
+    cfg.dast_auth_value_env = auth.get("value_env", "") or ("VIGIL_DAST_AUTH" if os.environ.get("VIGIL_DAST_AUTH") else "")
 
     for layer in (user, trusted_extra):
         _apply_trusted(cfg, layer)
