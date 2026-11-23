@@ -30,6 +30,11 @@ allowed_hosts = [
 
 [ci]
 # fail_on = "high"   # critical | high | medium | low | never
+# fail_on_exploit = "kev"   # never | kev | weaponized | poc — fail on dependencies with exploit evidence
+
+[intel]
+# enabled = true   # offline enrichment from feeds cached by `vigil intel update`
+# circl = false    # ONLINE per-CVE lookups at vulnerability.circl.lu — discloses your CVE IDs to CIRCL
 
 [paths]
 # work_dir = "~/.cache/vigil"   # where sanitized clones live; must be a path your Docker VM can access

@@ -33,6 +33,7 @@ class OsvScanner(Tool):
                         severity=sev, category=self.category, path=src,
                         package=info.get("name", ""), version=info.get("version", ""),
                         fixed_version=_osv_fixed(v), vuln_id=v.get("id", ""),
+                        aliases=[a for a in v.get("aliases", []) or [] if isinstance(a, str)],
                         message=(v.get("summary") or "")[:400],
                         url=(v.get("references") or [{}])[0].get("url", ""),
                         cwe=[c for c in (v.get("database_specific", {}) or {}).get("cwe_ids", [])],
@@ -85,6 +86,7 @@ class Trivy(Tool):
                     severity=Severity.parse(v.get("Severity"), Severity.MEDIUM), category="sca",
                     path=target, package=v.get("PkgName", ""), version=v.get("InstalledVersion", ""),
                     fixed_version=v.get("FixedVersion", ""), vuln_id=v.get("VulnerabilityID", ""),
+                    aliases=[a for a in v.get("VendorIDs", []) or [] if isinstance(a, str)],
                     url=v.get("PrimaryURL", ""), message=(v.get("Description") or "")[:400],
                     cwe=list(v.get("CweIDs", []) or []),
                 ))
@@ -133,6 +135,7 @@ class Sbom(Tool):
                     package=art.get("name", ""), version=art.get("version", ""),
                     fixed_version=", ".join((vuln.get("fix", {}) or {}).get("versions", []) or []),
                     vuln_id=vuln.get("id", ""), url=vuln.get("dataSource", ""),
+                    aliases=[r.get("id", "") for r in m.get("relatedVulnerabilities", []) or [] if r.get("id")],
                 ))
         return ToolRun(self.name, "ok", findings, note=f"SBOM: {comp_count} components",
                        raw=["sbom/sbom.cdx.json", "sbom/grype.json"], network=True)

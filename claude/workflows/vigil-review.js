@@ -103,6 +103,12 @@ REVIEW METHOD (follow exactly):
 - THREE VERDICTS: confirmed (full source trace + concrete result), needs_validation (one exact missing runtime fact +
   how to check it; NO severity), rejected (disproved by source; kept so it is not re-reported). needs_validation is
   NOT a parking place for a hunch.
+- EXPLOITABLE DEPENDENCIES: an SCA lead with exploit.level kev (exploited in the wild), weaponized (Metasploit
+  module) or poc (public exploit) is a priority lead, NOT a confirmed finding. Confirm it only by REACHABILITY in this
+  codebase: name the vulnerable API/feature of the package, find where the project calls it or enables it (path:line),
+  and show attacker-controlled input reaches it. Not reachable => hardening note "upgrade <pkg> to <fixed>", not a
+  vulnerability. Reachability unknowable from source => needs_validation with the exact missing fact. The public
+  exploit's existence never raises severity by itself; it informs likelihood in the write-up.
 - NO LIVE PROBING / NO EXECUTION. Reason from source only.
 ${ISOLATION}`
 
@@ -125,7 +131,7 @@ const loaded = await ask(
 	`Read the vigil scan bundle and prepare context. Do EXACTLY this:\n` +
 	`1. Read the JSON file ${JSON.stringify(BUNDLE_PATH)} (Read tool). It has {repo:{name,branch,sanitized_root,source_root}, findings:[...], tool_runs, scrub}.\n` +
 	`2. Return: sanitizedRoot (repo.sanitized_root), sourceRoot (repo.source_root), repoName, branch, toolFindingCount,\n` +
-	`   and leads = the findings array TRIMMED to {tool,rule_id,title,severity,category,path,line,package,vuln_id,trace} (cap at 200, keep the most severe).\n` +
+	`   and leads = the findings array TRIMMED to {tool,rule_id,title,severity,category,path,line,package,version,vuln_id,trace,exploit} where exploit = extra.exploit reduced to {level,cves,epss.score,kev?,msf[].module,edb[].id} (cap at 200: first every lead with exploit.level kev/weaponized/poc, then the most severe).\n` +
 	(A.profile ? `3. Read the org profile ${JSON.stringify(A.profile)} and return its text verbatim in profileText.\n` : `3. profileText = "".\n`) +
 	`Do not analyze code yet.`,
 	{ label: 'load-bundle', phase: 'Load', schema: {

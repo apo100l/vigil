@@ -42,7 +42,28 @@ vigil scan  . --offline       # semgrep: bundled rules only (incl. vigil's LLM/A
 vigil tools                   # list tools and image status
 vigil dast  https://dev.host  # active checks — only against hosts in [dast].allowed_hosts
 vigil report .vigil-out/findings.json   # re-render the Markdown report
+vigil intel update            # download exploit-intel feeds (run daily/weekly; ~26 MB)
+vigil intel lookup CVE-2021-44228
 ```
+
+### Exploit intelligence
+
+Dependency scanners say *which* known CVEs affect you; `vigil intel` says *which of them are actually being
+exploited*. Each SCA finding (matched by CVE, incl. GHSA/PYSEC aliases) gets `extra.exploit`:
+
+| Level | Source | Meaning |
+|---|---|---|
+| 🔥 `kev` | CISA Known Exploited Vulnerabilities | exploited in the wild (ransomware use flagged) |
+| 💣 `weaponized` | Rapid7 Metasploit module metadata | a ready-to-run exploit module exists |
+| ⚠️ `poc` | Exploit-DB, Metasploit auxiliary, CIRCL sightings | a public exploit / PoC is published |
+| — | FIRST EPSS | probability of exploitation in the next 30 days (shown on every CVE) |
+
+The report gets a **Fix first** table, SARIF results carry `exploit`/`epss` properties, and
+`--fail-on-exploit kev|weaponized|poc` (or `[ci].fail_on_exploit`) fails CI on exploitable dependencies.
+Feeds are downloaded **in full**, so nothing about your project is disclosed; matching is offline.
+CIRCL Vulnerability-Lookup has no practical bulk dump, so it is queried per CVE and is **off by default**
+(`[intel].circl = true` in the user config; a scanned repo cannot enable it). The `vigil-review` workflow
+treats exploitable dependencies as priority leads and confirms them only by **reachability** in the code.
 
 CI: `vigil scan . --fail-on high` exits non-zero on High/Critical; upload `vigil.sarif` to code scanning.
 See `ci/github-actions.yml`.

@@ -32,6 +32,13 @@ def to_sarif(findings: list[Finding], tool_name: str = "vigil", version: str = "
             "partialFingerprints": {"vigil/v1": f.fingerprint},
             "properties": {"category": f.category, "severity": f.severity.label},
         }
+        ex = (f.extra or {}).get("exploit")
+        if ex:
+            result["properties"]["exploit"] = ex.get("level", "none")
+            if ex.get("epss"):
+                result["properties"]["epss"] = ex["epss"]["score"]
+            if ex.get("level") in ("kev", "weaponized", "poc"):
+                result["message"]["text"] += f"\nExploit evidence: {ex['level']}"
         if f.path:
             result["locations"] = [{
                 "physicalLocation": {

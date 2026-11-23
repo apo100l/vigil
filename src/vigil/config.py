@@ -10,7 +10,8 @@ in ways that cannot reach the host:
   code runs in Docker (with network) or which host files are copied into a container.
 - tools.enabled / tools.codeql: a repo can ENABLE more tools, never disable one.
 - semgrep.configs: a repo can ADD registry packs (p/..., r/...); semgrep.offline: a repo can only turn it ON.
-- ci.fail_on: a repo can only make it STRICTER.
+- ci.fail_on / ci.fail_on_exploit: a repo can only make them STRICTER.
+- intel.circl (online lookups that disclose CVE IDs): trusted layers only; intel.enabled: repo can't turn it off.
 - scan.exclude: a repo can ADD excludes (vendored code etc.), never drop the defaults.
 Anything a repo tries beyond that is ignored and recorded in Config.warnings.
 """
@@ -66,6 +67,9 @@ class Config:
     work_dir: Path = field(default_factory=lambda: Path(os.environ.get("VIGIL_WORK_DIR") or Path.home() / ".cache" / "vigil"))
     sources: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    intel_enabled: bool = True          # offline exploit-intel enrichment from cached feeds
+    intel_circl: bool = False           # online CIRCL lookups (sends CVE IDs) — trusted layers only
+    fail_on_exploit: str = "never"      # never | poc | weaponized | kev
 
 
 def _read(path: Path) -> dict:
@@ -78,6 +82,7 @@ def _split_env(name: str) -> list[str]:
 
 
 FAIL_ORDER = ["never", "critical", "high", "medium", "low"]  # later = stricter
+EXPLOIT_FAIL_ORDER = ["never", "kev", "weaponized", "poc"]  # later = stricter
 
 
 def _is_registry(c: str) -> bool:
@@ -103,6 +108,13 @@ def _apply_trusted(cfg: Config, layer: dict) -> None:
         cfg.fail_on = layer["ci"]["fail_on"]
     if "work_dir" in layer.get("paths", {}):
         cfg.work_dir = Path(os.path.expanduser(layer["paths"]["work_dir"]))
+    if "fail_on_exploit" in layer.get("ci", {}):
+        cfg.fail_on_exploit = layer["ci"]["fail_on_exploit"]
+    intel = layer.get("intel", {})
+    if "enabled" in intel:
+        cfg.intel_enabled = bool(intel["enabled"])
+    if "circl" in intel:
+        cfg.intel_circl = bool(intel["circl"])
 
 
 def _apply_untrusted(cfg: Config, layer: dict, src: str) -> None:
@@ -141,6 +153,18 @@ def _apply_untrusted(cfg: Config, layer: dict, src: str) -> None:
             cfg.fail_on = fail_on
         elif fail_on != cfg.fail_on:
             ignore(f"ci.fail_on = {fail_on!r} (looser than {cfg.fail_on!r})")
+    fx = layer.get("ci", {}).get("fail_on_exploit")
+    if fx is not None:
+        o = EXPLOIT_FAIL_ORDER
+        if fx in o and cfg.fail_on_exploit in o and o.index(fx) > o.index(cfg.fail_on_exploit):
+            cfg.fail_on_exploit = fx
+        elif fx != cfg.fail_on_exploit:
+            ignore(f"ci.fail_on_exploit = {fx!r} (looser than {cfg.fail_on_exploit!r})")
+    intel = layer.get("intel", {})
+    if "circl" in intel:
+        ignore("intel.circl (online lookups are a user decision)")
+    if intel.get("enabled") is False:
+        ignore("intel.enabled = false")
 
 
 def load(repo: Path | None = None, explicit: Path | None = None) -> Config:

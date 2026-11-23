@@ -58,6 +58,8 @@ class Finding:
     url: str = ""
     # Optional source->sink trace (CodeQL); each step "path:line: description".
     trace: list[str] = field(default_factory=list)
+    # Other IDs of the same advisory (GHSA/PYSEC/CVE…), used to match exploit intel by CVE.
+    aliases: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
     @property

@@ -6,6 +6,7 @@ Commands:
   vigil report BUNDLE    render a Markdown report from a bundle (deterministic, no LLM)
   vigil check [PATH]     preconditions check (Docker, git-filter-repo, blocklist)
   vigil tools            list available tools and image status
+  vigil intel update|status|lookup   exploit-intel feeds used to enrich dependency CVEs
 
 The LLM review / triage / PoC pipeline lives in the Claude Code workflow (claude/workflows/) and consumes
 the bundle this CLI produces; it is intentionally separate so the deterministic half runs anywhere, incl. CI.
@@ -18,7 +19,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, docker, sarif
+from . import __version__, docker, intel, sarif
 from .config import ALL_TOOLS, Config, load, user_config_path
 from .guard import GuardError, blocked_match
 from .models import Finding, Severity
@@ -107,7 +108,9 @@ def cmd_scan(args) -> int:
     runs = run_tools(san, cfg, out_dir / "raw", cfg.tools, jobs=args.jobs)
     for r in runs:
         _eprint(f"  {r.status:7s} {r.tool:10s} {len(r.findings):4d} finding(s)  {r.note}")
-    bundle = build_bundle(sr, cfg, runs)
+    bundle = build_bundle(sr, cfg, runs, log=_eprint)
+    for w in bundle.intel.get("warnings", []):
+        _eprint(f"  [warn] intel: {w}")
     bundle_path = out_dir / "findings.json"
     bundle.write(bundle_path)
     sarif.write([Finding.from_dict(f) for f in bundle.findings], out_dir / "vigil.sarif")
@@ -116,11 +119,55 @@ def cmd_scan(args) -> int:
     print(f"SARIF:   {out_dir / 'vigil.sarif'}")
     print(f"Report:  {out_dir / 'report.md'}")
     print(f"Findings: {len(bundle.findings)} ({_sev_line(bundle.findings)})")
+    lv = bundle.intel.get("by_level") or {}
+    if any(lv.get(k) for k in ("kev", "weaponized", "poc")):
+        print(f"Exploitable: {lv.get('kev', 0)} in CISA KEV, {lv.get('weaponized', 0)} weaponized (Metasploit), "
+              f"{lv.get('poc', 0)} with public PoC")
 
+    rc = 0
     fail_at = FAIL_LEVELS.get(args.fail_on or cfg.fail_on, Severity.HIGH)
     if fail_at is not None and any(Severity.parse(f["severity"]) >= fail_at for f in bundle.findings):
         _eprint(f"Failing: findings at or above {fail_at.label}.")
-        return 1
+        rc = 1
+    fx = args.fail_on_exploit or cfg.fail_on_exploit
+    if fx != "never" and any(intel.meets(f, fx) for f in bundle.findings):
+        _eprint(f"Failing: findings with exploit evidence at level {fx!r} or stronger.")
+        rc = 1
+    return rc
+
+
+def cmd_intel(args) -> int:
+    cfg = load(explicit=Path(args.config) if args.config else None)
+    if args.action == "update":
+        names = args.feeds.split(",") if args.feeds else None
+        print(f"Downloading exploit-intel feeds into {intel.intel_dir(cfg.work_dir)} (full feeds; nothing about "
+              "your projects is sent)")
+        res = intel.update(cfg.work_dir, names)
+        for name, r in res.items():
+            extra = f"{r['bytes'] / 1048576:.1f} MB" if r.get("bytes") else r.get("error", "")
+            print(f"  {r['status']:7s} {name:5s} {extra}")
+        return 0 if all(r["status"] == "ok" for r in res.values()) else 1
+    if args.action == "status":
+        for name, s in intel.status(cfg.work_dir).items():
+            if not s["present"]:
+                print(f"  [missing] {name}")
+            else:
+                flag = "stale" if s["stale"] else "ok"
+                print(f"  [{flag:7s}] {name:5s} fetched {s['fetched_at']} ({s['age_days']} days ago)")
+        print(f"  CIRCL online lookups: {'ON' if cfg.intel_circl else 'off'} ([intel].circl in user config)")
+        return 0
+    # lookup
+    db = intel.load(cfg.work_dir)
+    if not db.loaded:
+        _eprint("No feeds cached — run `vigil intel update` first.")
+        return 2
+    circl = intel.circl_sightings(args.ids) if (cfg.intel_circl and args.ids) else {}
+    for cve in args.ids:
+        rec = db.lookup(cve)
+        if cve.upper() in circl:
+            rec["circl"] = circl[cve.upper()]
+        rec["level"] = intel.level_of(rec)
+        print(json.dumps({cve.upper(): rec}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -180,6 +227,8 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--fail-on", choices=list(FAIL_LEVELS))
     sc.add_argument("--offline", action="store_true", help="semgrep: bundled rules only, no registry download")
     sc.add_argument("--jobs", type=int, default=4)
+    sc.add_argument("--fail-on-exploit", choices=["never", "kev", "weaponized", "poc"],
+                    help="also fail when a finding has exploit evidence at this level or stronger")
     sc.set_defaults(func=cmd_scan)
 
     ds = sub.add_parser("dast", help="active checks against an allow-listed target")
@@ -193,6 +242,13 @@ def build_parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("check", help="preconditions check")
     ck.add_argument("path", nargs="?", default="."), ck.add_argument("--config")
     ck.set_defaults(func=cmd_check)
+
+    it = sub.add_parser("intel", help="exploit intelligence feeds (CISA KEV, EPSS, Exploit-DB, Metasploit, CIRCL)")
+    it.add_argument("action", choices=["update", "status", "lookup"])
+    it.add_argument("ids", nargs="*", help="lookup: CVE IDs")
+    it.add_argument("--feeds", help=f"update: comma-separated subset of {','.join(intel.FEEDS)}")
+    it.add_argument("--config")
+    it.set_defaults(func=cmd_intel)
 
     tl = sub.add_parser("tools", help="list tools")
     tl.set_defaults(func=cmd_tools)
