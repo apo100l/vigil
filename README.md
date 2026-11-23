@@ -135,6 +135,12 @@ and writes `vigil-review-<repo>-<lang>.md`.
 | CI/CD | zizmor | GitHub Actions audit (injection, permissions, triggers) |
 | DAST | nuclei, ZAP baseline | opt-in, allow-listed hosts only |
 
+Dependency findings from osv, trivy and grype are **merged**: one finding per package + version + advisory,
+clustered on shared single-vulnerability IDs (CVE / GHSA / PYSEC / GO / RUSTSEC…, incl. aliases; multi-CVE
+vendor bulletins such as DSA/RHSA never link two CVEs). The merged finding (tool `deps`) keeps the highest
+severity, all fixed versions and locations, and each source's own ID and severity in `extra.sources`; its
+fingerprint ignores which scanners reported it, so it is stable across runs.
+
 Images are public and pinned by digest (`config.py`); override them in the user config `[images]`. CodeQL and DAST are off by default.
 
 ## Added techniques (beyond the baseline scanners)

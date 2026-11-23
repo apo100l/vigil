@@ -73,9 +73,12 @@ def _finding_block(f: dict) -> str:
     if f.get("line"):
         loc += f":{f['line']}"
     head = f"### [{f.get('severity')}] {f.get('title', f.get('rule_id', ''))}"
-    lines = [head, "", f"- Tool: `{f.get('tool')}` · Rule: `{f.get('rule_id', '')}`"]
+    srcs = (f.get("extra") or {}).get("sources")
+    tool = f"`{f.get('tool')}`" + (f" ({', '.join(sorted({s['tool'] for s in srcs}))})" if srcs else "")
+    lines = [head, "", f"- Tool: {tool} · Rule: `{f.get('rule_id', '')}`"]
     if loc:
-        lines.append(f"- Location: `{loc}`")
+        more = [p for p in (f.get("extra") or {}).get("locations", []) if p != f.get("path")]
+        lines.append(f"- Location: `{loc}`" + (f" (+ {', '.join(f'`{p}`' for p in more[:5])})" if more else ""))
     if f.get("package"):
         fixed = f" → fixed in `{f['fixed_version']}`" if f.get("fixed_version") else " (no fix available)"
         lines.append(f"- Package: `{f['package']}@{f.get('version', '?')}`{fixed}")

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import intel, tools
 from .config import Config
-from .models import Finding, dedupe
+from .models import Finding, dedupe, merge_dependency_findings
 from .scrub import ScrubResult
 
 
@@ -77,7 +77,7 @@ def build_bundle(scrub_result: ScrubResult, cfg: Config, runs: list[tools.ToolRu
     all_findings: list[Finding] = []
     for r in runs:
         all_findings.extend(r.findings)
-    findings = dedupe(all_findings)
+    findings = dedupe(merge_dependency_findings(all_findings))
     intel_summary = apply_intel(findings, cfg, log)
     # Within a severity, findings with stronger exploit evidence come first.
     findings.sort(key=lambda f: (-f.severity, intel.exploit_rank(f.to_dict()), f.category, f.path, f.line))
