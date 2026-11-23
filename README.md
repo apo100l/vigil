@@ -22,6 +22,8 @@ and the LLM half is restricted to local files only (no MCP, no network, no live 
 ```bash
 pipx install git-filter-repo              # or: pip install git-filter-repo
 pip install git+https://github.com/apo100l/vigil.git
+# Distribution name is `vigil-scan` (plain `vigil` on PyPI is an unrelated package — don't `pip install vigil`).
+# The command and the import package are still `vigil`.
 # Docker (Docker Desktop / Colima / OrbStack) must be running.
 ```
 

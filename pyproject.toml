@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vigil"
+name = "vigil-scan"
 version = "0.1.0"
 description = "Local-first application security scanner: deterministic tool orchestration + LLM review via Claude Code"
 readme = "README.md"
