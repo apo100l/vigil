@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.vigil-out/
+.vigil-work/
+*.egg-info/
+build/
+dist/
+.pytest_cache/

@@ -1,0 +1,94 @@
+rules:
+  # ---- Python: LangChain / OpenAI / Anthropic SDK misuse ----------------------
+  - id: vigil-llm-untrusted-input-no-guard-python
+    languages: [python]
+    severity: WARNING
+    message: >
+      User-controlled input is concatenated/formatted directly into an LLM prompt. If this text can
+      reach a tool call, SQL, shell, or an outbound request downstream, it is a prompt-injection sink.
+      Separate instructions from data, pin a system prompt, and validate tool arguments.
+    metadata:
+      category: security
+      cwe: ["CWE-77: Improper Neutralization of Special Elements used in a Command"]
+      confidence: MEDIUM
+      references: ["https://owasp.org/www-project-top-10-for-large-language-model-applications/"]
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $MSG = f"...{$VAR}..."
+              ...
+              $CLIENT.messages.create(..., messages=[..., {..., "content": $MSG, ...}, ...], ...)
+          - pattern: |
+              $MSG = f"...{$VAR}..."
+              ...
+              $CLIENT.chat.completions.create(..., messages=[..., {..., "content": $MSG, ...}, ...], ...)
+
+  - id: vigil-llm-tool-shell-exec-python
+    languages: [python]
+    severity: ERROR
+    message: >
+      An LLM-provided value flows into os.system / subprocess / eval / exec. A prompt-injected or
+      hallucinated argument becomes command/code execution. Never execute model output; use a strict
+      allow-list of actions with validated, typed parameters.
+    metadata:
+      category: security
+      cwe: ["CWE-78: OS Command Injection"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $SINK($ARG, ...)
+              - metavariable-pattern:
+                  metavariable: $SINK
+                  patterns:
+                    - pattern-either:
+                        - pattern: os.system
+                        - pattern: subprocess.run
+                        - pattern: subprocess.call
+                        - pattern: subprocess.Popen
+                        - pattern: eval
+                        - pattern: exec
+              - metavariable-regex:
+                  metavariable: $ARG
+                  regex: .*(completion|response|message|llm|model|answer|tool_call|content).*
+
+  - id: vigil-llm-secret-in-prompt-python
+    languages: [python]
+    severity: WARNING
+    message: >
+      A likely secret/credential variable is interpolated into prompt text sent to a model provider.
+      Secrets placed in prompts are logged by the provider and can be echoed back to users. Keep
+      credentials out of prompts; pass them only through the HTTP/auth layer.
+    metadata:
+      category: security
+      cwe: ["CWE-522: Insufficiently Protected Credentials"]
+      confidence: LOW
+    patterns:
+      - pattern-either:
+          - pattern: $P = f"...{$SECRET}..."
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: (?i).*(secret|token|api_?key|password|passwd|private_?key|credential).*
+
+  # ---- JS/TS: same classes -----------------------------------------------------
+  - id: vigil-llm-tool-eval-js
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >
+      A model/completion value flows into eval / new Function / child_process. Treat LLM output as
+      untrusted: never evaluate it; dispatch through a validated allow-list of actions.
+    metadata:
+      category: security
+      cwe: ["CWE-95: Eval Injection"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: eval($ARG)
+                  - pattern: new Function($ARG)
+                  - pattern: $CP.exec($ARG, ...)
+                  - pattern: $CP.execSync($ARG, ...)
+              - metavariable-regex:
+                  metavariable: $ARG
+                  regex: .*(completion|response|message|llm|model|answer|toolCall|content).*

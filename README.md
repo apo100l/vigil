@@ -1,0 +1,113 @@
+# vigil
+
+Local-first application security scanner. Two halves that compose:
+
+1. **`vigil` CLI** (Python, deterministic) — scrubs secrets across git history, runs a suite of OSS
+   scanners in Docker, and emits a normalized findings bundle + SARIF + a Markdown report. Runs anywhere,
+   including CI, with no LLM.
+2. **`vigil-review` Claude Code workflow** (LLM) — reads the bundle and runs a coverage-led review:
+   hunting → adversarial triage → independent validation → a human-readable report with **real,
+   reproducible exploitation steps** per confirmed finding.
+
+Everything runs against a **secret-scrubbed clone**; the deterministic half sends no code off the machine,
+and the LLM half is restricted to local files only (no MCP, no network, no live probing).
+
+> Design note: vigil is a clean-room reimplementation. It reuses general security ideas and takes
+> methodology inspiration from the OWASP Top 10 and Cloudflare's open
+> [`security-audit-skill`](https://github.com/cloudflare/security-audit-skill) (MIT), but ships its own
+> code, prompts and schemas.
+
+## Install
+
+```bash
+pipx install git-filter-repo              # or: pip install git-filter-repo
+pip install git+https://github.com/apo100l/ai-security-scan.git
+# Docker (Docker Desktop / Colima / OrbStack) must be running.
+```
+
+Then copy the config and set at least a blocklist:
+
+```bash
+mkdir -p ~/.config/vigil
+cp "$(python -c 'import vigil,os;print(os.path.dirname(vigil.__file__))')/../../profiles/config.example.toml" ~/.config/vigil/config.toml
+# edit ~/.config/vigil/config.toml
+```
+
+## Usage
+
+```bash
+vigil check .                 # preconditions (Docker, git-filter-repo, blocklist)
+vigil scan  .                 # scrub + scan; writes ./.vigil-out/{findings.json,vigil.sarif,report.md}
+vigil scan  . --offline       # semgrep: bundled rules only (incl. vigil's LLM/AI rules), no downloads
+vigil tools                   # list tools and image status
+vigil dast  https://dev.host  # active checks — only against hosts in [dast].allowed_hosts
+vigil report .vigil-out/findings.json   # re-render the Markdown report
+```
+
+CI: `vigil scan . --fail-on high` exits non-zero on High/Critical; upload `vigil.sarif` to code scanning.
+See `ci/github-actions.yml`.
+
+### LLM review (Claude Code)
+
+```bash
+mkdir -p ~/.claude/workflows ~/.claude/agents
+ln -sf "$PWD/claude/workflows/vigil-review.js" ~/.claude/workflows/vigil-review.js
+ln -sf "$PWD/claude/agents/vigil-reviewer.md"  ~/.claude/agents/vigil-reviewer.md
+```
+
+In the repo you scanned, ask Claude Code to "run workflow vigil-review". It reads `.vigil-out/findings.json`
+and writes `vigil-review-<repo>-<lang>.md`.
+
+## Tools
+
+| Category | Tool | Notes |
+|---|---|---|
+| Secrets | gitleaks | working tree + full history (scrub) |
+| Checklist | built-in | "obvious things" grep leads (eval, TLS-off, debug gates, CORS, committed keys…) |
+| SAST | Semgrep | registry rulesets + vigil's own **LLM/AI-security** rules (`rules/semgrep/`) |
+| Dataflow | CodeQL | opt-in; interprocedural taint source→sink (needs a license for private code) |
+| SCA | osv-scanner, Trivy | dependency CVEs |
+| SBOM | syft + grype | CycloneDX inventory + vuln match |
+| IaC | Checkov, Trivy | Terraform/K8s/Helm/CloudFormation misconfig |
+| Containers | Hadolint | Dockerfile lint |
+| CI/CD | zizmor | GitHub Actions audit (injection, permissions, triggers) |
+| DAST | nuclei, ZAP baseline | opt-in, allow-listed hosts only |
+
+Images are public and overridable via config / `SECREV`-style env; CodeQL and DAST are off by default.
+
+## Added techniques (beyond the baseline scanners)
+
+- **CodeQL interprocedural taint** — real source→sink paths the LLM reviewer verifies instead of tracing by hand.
+- **LLM/AI-security Semgrep rules** — prompt-injection sinks, model output into `exec`/`eval`/shell, secrets in prompts.
+- **IaC / container / CI / SBOM** — Checkov, Hadolint, zizmor, syft+grype.
+- **DAST on an allow-listed DEV host** — nuclei + ZAP baseline, never against production.
+- **Cloudflare-style review methodology** in the LLM workflow: candidate gate, sibling-equivalence, the
+  sad-path matrix, impact-anchored severity with the "don't strengthen the effect" discriminator, a
+  three-verdict model (confirmed / needs_validation / rejected), coverage ledger + critic, and independent
+  adversarial verification.
+- **Adversarial triage** (up to 3 rounds: triager → arbiter → reviewer) + sign-off + validation + PoC.
+
+## Safety model
+
+- **Secret scrub first.** No agent or scanner ever sees a live secret; history is rewritten to
+  `VIGIL_REDACTED_*` placeholders and re-verified before analysis.
+- **Blocklist.** `[guard].blocked` patterns (git remote / path / commit e-mail) make the scanner refuse a
+  repository outright — a repo's own config can add blocks but never remove the user's.
+- **DAST allowlist.** Active requests only reach hosts in the user-level `[dast].allowed_hosts`; a scanned
+  repo cannot add a target.
+- **No bind mounts.** Tools get inputs via `docker cp` into network-less containers, so a scan never
+  silently reports "clean" because the Docker VM couldn't see the files.
+- **LLM isolation.** The review agent is tool-allowlisted (no MCP / no web) and is told never to execute
+  code or probe a live endpoint; unprovable claims become `needs_validation`, not assertions.
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e . pytest
+pytest -q
+```
+
+## License
+
+MIT (see LICENSE).

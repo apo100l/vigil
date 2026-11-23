@@ -1,0 +1,46 @@
+# Example: run vigil's deterministic scan in GitHub Actions and upload SARIF to code scanning.
+# Copy to .github/workflows/vigil.yml in your repo. The LLM review (vigil-review workflow) is a separate,
+# human-triggered step via Claude Code and is intentionally NOT run here.
+name: vigil security scan
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+  security-events: write   # for uploading SARIF
+
+jobs:
+  vigil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history — vigil scrubs secrets across all commits
+
+      - name: Install git-filter-repo
+        run: pipx install git-filter-repo || pip install --user git-filter-repo
+
+      - name: Install vigil
+        run: pip install --user git+https://github.com/apo100l/ai-security-scan.git
+
+      - name: Scan
+        env:
+          VIGIL_WORK_DIR: ${{ runner.temp }}/vigil
+        run: |
+          vigil scan . --out "${{ runner.temp }}/out" --fail-on high || echo "VIGIL_FAILED=1" >> "$GITHUB_ENV"
+
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ runner.temp }}/out/vigil.sarif
+
+      - name: Report to job summary
+        if: always()
+        run: cat "${{ runner.temp }}/out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Fail on high-severity findings
+        if: env.VIGIL_FAILED == '1'
+        run: exit 1
