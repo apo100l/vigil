@@ -73,7 +73,7 @@ and writes `vigil-review-<repo>-<lang>.md`.
 | CI/CD | zizmor | GitHub Actions audit (injection, permissions, triggers) |
 | DAST | nuclei, ZAP baseline | opt-in, allow-listed hosts only |
 
-Images are public and overridable via config / `SECREV`-style env; CodeQL and DAST are off by default.
+Images are public and pinned by digest (`config.py`); override them in the user config `[images]`. CodeQL and DAST are off by default.
 
 ## Added techniques (beyond the baseline scanners)
 

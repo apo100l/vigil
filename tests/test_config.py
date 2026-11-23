@@ -84,3 +84,8 @@ def test_guard_union_and_dast_user_only(tmp_path):
     cfg = load(repo=_repo(tmp_path, '[guard]\nblocked = ["b"]\n[dast]\nallowed_hosts = ["prod.example"]\n'))
     assert cfg.blocked == ["a", "b"]
     assert cfg.dast_allowed_hosts == ["dev.example"]
+
+
+def test_default_images_are_digest_pinned():
+    for name, ref in DEFAULT_IMAGES.items():
+        assert "@sha256:" in ref and len(ref.split("@sha256:")[1]) == 64, name

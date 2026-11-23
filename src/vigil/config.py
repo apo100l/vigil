@@ -22,18 +22,22 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Pinned by multi-arch index digest (tag kept for readability; Docker resolves by digest, the tag is ignored).
+# A moved/compromised tag upstream cannot change what runs. Bump deliberately: re-resolve with
+#   docker buildx imagetools inspect <repo>:<tag> --format '{{json .Manifest}}'
+# Override per image in the USER config [images] (e.g. to a mirror); a scanned repo cannot.
 DEFAULT_IMAGES = {
-    "gitleaks": "zricethezav/gitleaks:latest",
-    "semgrep": "semgrep/semgrep:latest",
-    "osv": "ghcr.io/google/osv-scanner:latest",
-    "trivy": "aquasec/trivy:latest",
-    "checkov": "bridgecrew/checkov:latest",
-    "hadolint": "hadolint/hadolint:latest",
-    "syft": "anchore/syft:latest",
-    "grype": "anchore/grype:latest",
-    "zizmor": "ghcr.io/zizmorcore/zizmor:latest",
-    "nuclei": "projectdiscovery/nuclei:latest",
-    "zap": "ghcr.io/zaproxy/zaproxy:stable",
+    "gitleaks": "zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+    "semgrep": "semgrep/semgrep:1.185.0@sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d",
+    "osv": "ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde",
+    "trivy": "aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb",
+    "checkov": "bridgecrew/checkov:3.4.7@sha256:2df9b825a73bf4d09f0ab0d71b12844801454c3c35430162e7e2cf0e60e34e40",
+    "hadolint": "hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d",
+    "syft": "anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a",
+    "grype": "anchore/grype:v0.122.1@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c",
+    "zizmor": "ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516",
+    "nuclei": "projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb",
+    "zap": "ghcr.io/zaproxy/zaproxy:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af",
 }
 
 # CodeQL is opt-in: its license only covers open-source code / academic research unless you
